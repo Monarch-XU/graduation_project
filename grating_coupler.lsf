@@ -1,0 +1,597 @@
+# =====================================================================
+
+#  导模净功率 T_net = 8.8263 %   (-10.54 dB)      波长 1250 nm
+#
+#  结构: 光纤 / AZ1500 光栅 500 nm 全刻蚀 / MoTe2 3 nm / SiO2 2022 nm / Si
+#
+#  参数: theta        = 9.62 deg      (光纤倾角)
+#        fiber_x_base = 3.51 um       (光斑落点 x)
+#        pitch        = 925 nm        (光栅周期)
+#        duty         = 0.66          (占空比)
+#        t_sio2       = 2022 nm       (SiO2 厚度)
+#        光栅长度     = 25 um         (全刻蚀, etch = h_total)
+#
+#  容差(单参数, 罚分 0.5 dB):
+#        宽容: theta > ±1 deg | fiber_x_base > ±0.5 um | duty > ±0.05
+#        苛刻: pitch ±3 nm    | t_sio2 ±42 nm
+#
+#  注意: 端口 neff 必须落在 1.53~1.61, 否则模式求解失败、结果不可信
+# =====================================================================
+
+# =====================================================================
+# 1. 参数
+# ---- 光纤位置与角度（三个可调参数 + 一个端口距离）------------------
+#   fiber_grating_dist : 光纤下端面中心 -> 光轴与表面交点 的轴向距离
+#   port1_fiber_dist : 光纤下端面中心 -> port1 中心   的轴向距离（沿同一条轴；写死即可，
+#        只要 0 < port1_fiber_dist < fiber_span/2 就保证 port 在光纤内部，不与端面重合）
+
+theta              = 9.62;         # 光纤/port1 轴线与 y 轴夹角 (deg)
+fiber_x_base       = 3.51e-06;     # 光轴与 y=h_total 平面的交点 x (m)
+fiber_grating_dist = 11.27e-6;     # 光纤下端面中心 -> 光轴与表面交点 的轴向距离
+port1_fiber_dist   = 5.64e-6;      # port1 中心 -> 光纤下端面中心 的轴向距离（写死即可）
+
+core_d       = 9e-6;          # 纤芯直径
+clad_d       = 125e-6;          # 包层直径
+fiber_span   = 100e-6;          # 光纤 z 方向长度
+alpha_core   = 1.0;
+alpha_clad   = 0.25;
+
+# 阶段一的材料折射率（常数，k = 0）
+n_AZ = 1.608316544;             # AZ1500 光刻胶（用于光栅）
+n_core = 1.44427;               # 光纤 core 折射率（原样，不改）
+n_clad = 1.43482;               # 光纤 cladding 折射率（原样，不改）
+n_SI = 1.531641419;             # SiO2（阶段一自建材料）
+n_MO = 5.406064;                # MoTe2
+
+# 衬底堆叠厚度
+t_mote2 = 3e-9;                 # MoTe2 薄层厚度 3 nm
+y_mo_top = 0;                   # MoTe2 上表面（贴住光栅底面）
+y_mo_bot = y_mo_top - t_mote2;  # MoTe2 下表面 = -3 nm
+
+# ---- SiO2 + Si 衬底（无 DBR，只能靠 SiO2 厚度调相位）----
+#   光从上方射到 SiO2/Si 界面，Si 的折射率更高 -> 反射带 π 相位反转
+n_dbr_H    = 3.50;                  # Si 折射率（Palik @1250 nm，仅用于参考）
+lambda_dbr = 1.25e-6;               # 设计波长
+
+
+t_sio2     = 2.022e-06;       # SiO2 厚度 (m)，相位匹配用
+y_sio2_top = y_mo_bot;              # SiO2 上表面（贴住 MoTe2 底面）
+y_sio2_bot = y_sio2_top - t_sio2;   # SiO2 下表面 = SiO2/Si 界面
+
+# 硅衬底
+t_si       = 20e-6;                  # Si 厚度
+y_si_top   = y_sio2_bot;
+y_si_bot   = y_si_top - t_si;
+
+# 衬底横向/纵向范围（沿用原结构）
+sub_xspan = 200e-6;
+sub_zspan = 50e-6;
+
+# 光栅参数
+pitch_in     = 9.25e-07;       # 光栅周期 (m)
+duty_in      = 0.66;           # 占空比
+etch_in      = 500e-9;          # 刻蚀深度 = 总厚度 -> 全刻蚀，齿直接立在 MoTe2 上
+h_total_in   = 500e-9;          # 光栅层总厚度 500 nm（y 方向）
+tgt_len_in   = 25e-6; 
+in_len_in    = 40e-6;
+out_len_in   = 10e-6;
+
+# --- 仿真参数（先定义，后面结构段与仿真段都要用） ---
+lambda_sim = 1.25e-6;           # 仿真波长
+sim_time   = 2000e-15;          # 仿真时间（已验证收敛）
+src_amp    = 1;                # 端口源振幅（功率 ∝ amplitude^2，越小画面越暗）
+mesh_acc   = 2;                 # 网格精度：2 = 快(约 1.5 min)，3 = 准(约 7 min)
+movie_on   = 0;                 # 1 = 录制 movie（.m1v 与 fsp 同名）
+# template_file 不再使用（光纤自建）
+out_file   = "D:/my_project/lumerical/graduation_project/阶段二_设计匹配尺寸的光栅耦合器/3_扫描调整耦合效率/9_测试自建光纤/fiber_cylinder.fsp";
+do_save      = 1;               # 1 = 结束后存 fsp
+
+# 材料名加唯一后缀：材料跨 load() 保留，同名会 addmaterial 报错
+mat_sfx = "_" + num2str(rand()*1e9,"%.0f");
+matAZ   = "AZ1500_m" + mat_sfx;
+matSI   = "SiO2_m" + mat_sfx;
+matMO   = "MoTe2_m" + mat_sfx;
+# 清空模型（不导入模板了，重复运行必须先清干净）
+deleteall;
+
+
+# =====================================================================
+# 1.5  光纤（自建，真圆柱：circle + rotation）
+#
+#   之前踩过的坑（都在这里解决）：
+#     ① rotation 1/2/3 默认是 "inactive" —— 因为 first/second/third axis
+#        默认都是 none。必须先把轴选好，角度才可写：
+#            set("first axis","x");  set("rotation 1", 90);
+#            set("second axis","z"); set("rotation 2", -theta);
+#            set("third axis","none");
+#        几何含义：圆柱原始轴沿 z -> 绕 x 转 90° 变成沿 y
+#                  -> 再绕 z 转 -theta，就落在 x-y 平面内、与 y 轴夹角 theta
+#     ② mesh order 默认只读 —— 要先 set("override mesh order from material
+#        database", 1)。芯层给 1（最高优先级），包层给 2，保证芯层盖住包层。
+#
+#   改角度/位置：改 theta / fiber_x_base 即可，位置由轴线端点公式算出
+# =====================================================================
+si_top = h_total_in;
+u_s    = sin(theta*pi/180);
+u_c    = cos(theta*pi/180);
+
+# ---- 光纤轴线两端点 ----
+fx1 = fiber_x_base + fiber_grating_dist*u_s;      # 端面中心
+fy1 = si_top       + fiber_grating_dist*u_c;
+fx2 = fx1 + fiber_span*u_s;                        # 远端
+fy2 = fy1 + fiber_span*u_c;
+
+fiber_x = (fx1 + fx2)/2;
+fiber_y = (fy1 + fy2)/2;
+port_x  = fx1 + port1_fiber_dist*u_s;
+port_y  = fy1 + port1_fiber_dist*u_c;
+
+core_r = core_d/2;
+clad_r = clad_d/2;
+
+# ---- 包层（先建，mesh order 2）----
+addcircle;
+set("name", "fiber_cladding");
+set("radius", clad_r);
+set("z span", fiber_span);
+set("first axis", "x");   set("rotation 1", 90);
+set("second axis", "z");  set("rotation 2", -theta);
+set("third axis", "none");
+set("x", fiber_x);  set("y", fiber_y);  set("z", 0);
+set("material", "<Object defined dielectric>");
+set("index", n_clad);
+set("alpha", alpha_clad);
+set("override mesh order from material database", 1);
+set("mesh order", 2);
+
+# ---- 纤芯（后建，mesh order 1 = 最高优先级）----
+addcircle;
+set("name", "fiber_core");
+set("radius", core_r);
+set("z span", fiber_span);
+set("first axis", "x");   set("rotation 1", 90);
+set("second axis", "z");  set("rotation 2", -theta);
+set("third axis", "none");
+set("x", fiber_x);  set("y", fiber_y);  set("z", 0);
+set("material", "<Object defined dielectric>");
+set("index", n_core);
+set("alpha", alpha_core);
+set("override mesh order from material database", 1);
+set("mesh order", 1);
+
+?"  自建光纤(圆柱): 中心 = (%.4f, %.4f) um   theta = %.4f deg"
+   + "   core_r = " + num2str(core_r*1e6,"%.3f") + "  clad_r = " + num2str(clad_r*1e6,"%.3f");
+
+
+port_rot_offset = 4*core_d*tan(theta*pi/180);
+
+?"==================================================================";
+?" 光纤 / 端口位置";
+?"   光斑落点 P0 : x = " + num2str(fiber_x_base*1e6,"%.4f") + " um,  y = " + num2str(si_top*1e6,"%.4f") + " um";
+?"   倾角 theta  : " + num2str(theta,"%.4f") + " deg";
+?"   fiber_grating_dist / port1_fiber_dist : " + num2str(fiber_grating_dist*1e6,"%.3f") + " / " + num2str(port1_fiber_dist*1e6,"%.3f") + " um";
+?"   光纤端面 E  : x = " + num2str((fiber_x_base + fiber_grating_dist*u_s)*1e6,"%.4f") + " um,  y = " + num2str((si_top + fiber_grating_dist*u_c)*1e6,"%.4f") + " um";
+?"   光纤组中心 C: x = " + num2str(fiber_x*1e6,"%.4f") + " um,  y = " + num2str(fiber_y*1e6,"%.4f") + " um";
+?"   端口 Q      : x = " + num2str(port_x*1e6,"%.4f") + " um,  y = " + num2str(port_y*1e6,"%.4f") + " um";
+?"   端口倾角    : " + num2str(-theta,"%.4f") + " deg   rotation offset = " + num2str(port_rot_offset*1e6,"%.4f") + " um";
+?"==================================================================";
+?"==================================================================";
+
+# ---------------------------------------------------------------------
+# 2. 材料（阶段一做法：自定义常数折射率材料）
+# ---------------------------------------------------------------------
+mm = addmaterial("Dielectric");
+setmaterial(mm, "name", matAZ);
+setmaterial(matAZ, "Refractive Index", n_AZ);
+setmaterial(matAZ, "color", [0.88; 0.50; 0.50; 1]);   # 浅红（低饱和）
+
+mm = addmaterial("Dielectric");
+setmaterial(mm, "name", matSI);
+setmaterial(matSI, "Refractive Index", n_SI);
+setmaterial(matSI, "color", [0.78; 0.78; 0.78; 1]);  # 浅灰，alpha 0.5
+
+mm = addmaterial("Dielectric");
+setmaterial(mm, "name", matMO);
+setmaterial(matMO, "Refractive Index", n_MO);
+setmaterial(matMO, "color", [0.05; 0.20; 1.00; 1]);    # 荧光蓝
+
+# ---------------------------------------------------------------------
+# 3. FDTD 区域（占位，最终由第 6.5 节按对象位置重算）
+# ---------------------------------------------------------------------
+addfdtd;
+set("dimension", "2D");
+set("simulation time", 2000e-15);
+set("simulation temperature", 300);
+set("background material", "<Object defined dielectric>");
+set("index", 1);
+set("x", 5.0e-6);            # 缩小后的仿真区域（已按 30 µm 光栅加宽）
+set("x span", 65e-6);
+set("y", 8.39e-6);
+set("y span", 30.3e-6);
+set("mesh type", "auto non-uniform");
+set("mesh accuracy", mesh_acc);   # 由第 8 节参数控制
+set("dt stability factor", 0.99);
+set("min mesh step", 0.00025e-6);
+set("mesh refinement", "conformal variant 0");
+set("x min bc", "PML");
+set("x max bc", "PML");
+set("y min bc", "PML");
+set("y max bc", "PML");
+set("allow symmetry on all boundaries", 0);
+set("pml type", "stretched coordinate PML");
+set("same settings on all boundaries", 1);
+set("pml profile", 1);
+set("pml layers", 12);
+set("pml kappa", 2);
+set("pml sigma", 1);
+set("pml polynomial", 3);
+set("pml alpha", 0);
+set("pml alpha polynomial", 1);
+set("pml min layers", 8);
+set("pml max layers", 64);
+set("extend structure through pml", 1);
+set("auto scale pml parameters", 0);
+set("express mode", 0);
+set("force symmetric x mesh", 0);
+set("force symmetric y mesh", 0);
+set("override simulation bandwidth for mesh generation", 0);
+set("snap pec to yee cell boundary", 0);
+set("always use complex fields", 0);
+set("max source time signal length", 32768);
+set("use early shutoff", 1);
+set("auto shutoff min", 1e-05);
+set("use divergence checking", 1);
+set("auto shutoff max", 100000);
+set("down sample time", 100);
+set("set process grid", 0);
+set("checkpoint during simulation", 0);
+set("checkpoint at shutoff", 0);
+set("bfast alpha", 1);
+set("bfast dt multiplier", 0.5);
+
+# ---------------------------------------------------------------------
+# 4. Ports（不变）
+# ---------------------------------------------------------------------
+addport;
+set("injection axis", "y-axis");
+set("direction", "Backward");
+set("x", port_x);
+set("x span", 35e-6);
+set("y", port_y);
+set("y span", 0);
+set("z", 0);
+set("z span", 35e-6);
+set("use relative coordinates", 0);
+set("amplitude", 1);
+set("phase", 0);
+set("mode selection", "fundamental TM mode");
+set("number of field profile samples", 3);
+set("frequency dependent profile", 1);
+set("set maximum convolution time window", 0);
+set("bent waveguide", 0);
+set("calculate characteristic impedance", 0);
+set("theta", -theta);
+set("rotation offset", port_rot_offset);
+set("enabled", 1);
+
+addport;
+set("injection axis", "x-axis");
+set("direction", "Forward");
+set("x", -15e-6);
+set("x span", 0);
+set("y", 0);
+set("y span", 3e-6);
+set("z", 0);
+set("z span", 35e-6);
+set("use relative coordinates", 0);
+set("amplitude", 1);
+set("phase", 0);
+set("mode selection", "fundamental TM mode");
+set("number of field profile samples", 3);
+set("frequency dependent profile", 1);
+set("set maximum convolution time window", 0);
+set("bent waveguide", 0);
+set("calculate characteristic impedance", 0);
+set("theta", 0);
+set("rotation offset", 0);
+set("enabled", 1);
+
+setnamed("::model::FDTD::ports", "source port", "port 1");
+setnamed("::model::FDTD::ports", "source mode", "mode 1");
+setnamed("::model::FDTD::ports", "monitor frequency points", 300);
+setnamed("::model::FDTD::ports", "calculate group delay", 0);
+
+# ---------------------------------------------------------------------
+# 5. 衬底：MoTe2 (3 nm) + SiO2 (可调厚度) + Si 衬底
+#    MoTe2        y  -3nm ~ 0            （贴住光栅底面）
+#    SiO2         y  y_sio2_bot ~ -3nm   （厚度 t_sio2，靠它调相位）
+addrect;
+set("name", "MoTe2");
+set("x", 0);
+set("x span", sub_xspan);
+set("y min", y_mo_bot);
+set("y max", y_mo_top);
+set("z", 0);
+set("z span", sub_zspan);
+set("material", matMO);
+set("use relative coordinates", 1);
+# ---- SiO2 层（厚度 = t_sio2，靠它调界面相位）----
+addrect;
+set("name", "SiO2");
+set("x", 0);
+set("x span", sub_xspan);
+set("y min", y_sio2_bot);
+set("y max", y_sio2_top);
+set("z", 0);
+set("z span", sub_zspan);
+set("material", matSI);
+set("use relative coordinates", 1);
+set("override color opacity from material database", 1);
+set("alpha", 0.5);
+
+# ---- 硅衬底（Lumerical 内置材料）----
+addrect;
+set("name", "Si_substrate");
+set("x", 0);
+set("x span", sub_xspan);
+set("y min", y_si_bot);
+set("y max", y_si_top);
+set("z", 0);
+set("z span", sub_zspan);
+set("material", "Si (Silicon) - Palik");
+set("use relative coordinates", 1);
+set("override color opacity from material database", 1);
+set("alpha", 0.9);
+# （fiber 来自模板，不在这里重建）
+
+# ---------------------------------------------------------------------
+# 6. 光栅结构组（材料改为 AZ1500_m）
+# ---------------------------------------------------------------------
+?"==================================================================";
+
+# ---------------------------------------------------------------------
+addstructuregroup;
+set("name", "grating");
+set("x", 0);
+set("y", 0);
+set("z", 0);
+set("use relative coordinates", 1);
+
+adduserprop("pitch",         2, pitch_in);
+adduserprop("duty cycle",    3, duty_in);
+adduserprop("etch depth",    2, etch_in);
+adduserprop("h total",       2, h_total_in);
+adduserprop("target length", 2, tgt_len_in);
+adduserprop("input length",  2, in_len_in);
+adduserprop("output length", 2, out_len_in);
+adduserprop("index",         3, 1.4);
+adduserprop("material",      5, matAZ);
+setnamed("::model::grating", "material", matAZ);
+
+script_grating = "deleteall;\n####################################################\n# Grating coupler\n# The grating coupler deflects guided modes out of the waveguide.\n#\n# Input properties\n"
+               + "\n# target length: the actual length will be ceiled to an integer number of periods\n# \n#\n# Copyright Lumerical Solutions, Inc.\n#####################################################\n\n"
+               + "\n\nn_periods = ceil(%target length%/pitch);\nfill_width = pitch*%duty cycle%;\netch_width = pitch*(1-%duty cycle%);\nL = n_periods*pitch + etch_width;\n\n"
+               + "\nif(%etch depth% > %h total%) { \n  %etch depth% = %h total%;\n}\n\n# input waveguide\naddrect;\n"
+               + "\nset(\"name\",\"input waveguide\");\nset(\"x min\",-%input length%);\nset(\"x max\",0);\nset(\"y min\",0);\nset(\"y max\",%h total%);\n\n"
+               + "\n# lower layer below grating\nif(%etch depth% < %h total%) {\n  addrect;\n  set(\"name\",\"lower layer\");\n  set(\"x min\",0);\n  set(\"x max\",L);\n"
+               + "\n  set(\"y min\",0);\n  set(\"y max\",%h total%-%etch depth%);\n}\n\n# output waveguide\naddrect;\n"
+               + "\nset(\"name\",\"output waveguide\");\nset(\"x min\",L);\nset(\"x max\",L+%output length%);\nset(\"y min\",0);\nset(\"y max\",%h total%);\n\n"
+               + "\n#add grating\nfor(i=1:n_periods){\n  addrect;\n  set(\"name\",\"post\");\n  set(\"x min\",pitch*(i-1)+etch_width);\n  set(\"x max\",pitch*i);\n"
+               + "\n  set(\"y min\",%h total%-%etch depth%);\n  set(\"y max\",%h total%);\n}\n\n# set material and z span for all structures\nselectall;\n"
+               + "\nset(\"material\",material); \nif(get(\"material\")==\"<Object defined dielectric>\") \n  { set(\"index\",index); } \nset(\"z\",0);\nset(\"z span\",50e-6);\n";
+set("script", script_grating);
+select("::model::grating");
+runsetup;
+
+#
+#    规则：
+#      ② y max = max(port1 两端点的 y) + 5 um
+#      ③ x 中心 = port1 的中心 x
+#      ④ y min = SiO2 基底的下边缘 y - 5 um
+#      ⑤ （可选）x max 至少要包住光栅右端 + 5 um
+#         打开后若与 ③ 冲突，会放宽 ③ 把区域向右扩，保证光栅完整
+#
+#    port 1 是倾斜平面（倾角 theta），两端点沿 x 的极值为
+#           P ± (x span/2)·(cosθ, -sinθ)
+#    故两端点的 y 分别是 port_y ± (x span/2)·sinθ
+# ---------------------------------------------------------------------
+region_include_grating = 1;     # 1 = 保证光栅完整（推荐）；0 = 严格只用 ①~④
+margin = 5e-6;
+
+select("::model::FDTD::ports::port 1");
+p1_x     = get("x");
+p1_y     = get("y");
+p1_xspan = get("x span");
+p1_t     = abs(get("theta"));
+
+select("::model::FDTD::ports::port 2");
+p2_x     = get("x");
+p2_xspan = get("x span");
+
+half1   = 0.5*p1_xspan;
+p1_xmin = p1_x - half1*cos(p1_t*pi/180);
+p1_xmax = p1_x + half1*cos(p1_t*pi/180);
+p1_ymin = p1_y - half1*sin(p1_t*pi/180);
+p1_ymax = p1_y + half1*sin(p1_t*pi/180);
+
+half2   = 0.5*p2_xspan;
+p2_xmin = p2_x - half2;
+
+# ---- 规则 ①③ ----
+reg_xmin    = min([p1_xmin, p2_xmin]) - margin;
+reg_xcenter = p1_x;
+reg_xmax    = 2*reg_xcenter - reg_xmin;         # 由 ③ 推得
+note3 = "规则③成立（x 中心 = port1 中心）";
+
+# ---- 规则 ⑤：保证光栅完整 ----
+select("::model::grating::output waveguide");
+g_right = get("x min");                          # 光栅右端 = 输出波导左端
+g_left  = -1e-6;
+if (region_include_grating == 1) {
+    if (g_right + margin > reg_xmax) {
+        reg_xmax    = g_right + margin;
+        reg_xspan   = reg_xmax - reg_xmin;
+        reg_xcenter = 0.5*(reg_xmin + reg_xmax);
+        note3 = "规则③已放宽（为包住光栅，x 中心改为区域中点）";
+    }
+}
+reg_xspan = reg_xmax - reg_xmin;
+
+# ---- 规则 ②④ ----
+reg_ymin = y_sio2_bot - margin;     # 规则④：SiO2 下边缘 - 5 um（不是 Si 底）
+reg_ymax = p1_ymax + margin - 4e-6;
+reg_ycenter = 0.5*(reg_ymin + reg_ymax);
+reg_yspan   = reg_ymax - reg_ymin;
+
+select("::model::FDTD");
+set("x", reg_xcenter);
+set("x span", reg_xspan);
+set("y", reg_ycenter);
+set("y span", reg_yspan);
+
+?"==================================================================";
+?" FDTD 区域（按对象位置自动确定）";
+?"------------------------------------------------------------------";
+?"   port 1: x = " + num2str(p1_x*1e6,"%.4f") + " um, x span = " + num2str(p1_xspan*1e6,"%.2f") + " um, theta = " + num2str(p1_t,"%.4f") + " deg";
+?"           端点 y = " + num2str(p1_ymin*1e6,"%.3f") + " ~ " + num2str(p1_ymax*1e6,"%.3f") + " um";
+?"   port 2: x = " + num2str(p2_x*1e6,"%.4f") + " um";
+?"   光栅右端 g_right = " + num2str(g_right*1e6,"%.3f") + " um";
+?"   SiO2 下边缘 = " + num2str(y_sio2_bot*1e6,"%.4f") + " um";
+?"------------------------------------------------------------------";
+?"   ① x min  = min(" + num2str(p1_xmin*1e6,"%.2f") + ", " + num2str(p2_xmin*1e6,"%.2f") + ") - 5 = " + num2str(reg_xmin*1e6,"%.3f") + " um";
+?"   ② y max  = " + num2str(p1_ymax*1e6,"%.3f") + " + 5 = " + num2str(reg_ymax*1e6,"%.3f") + " um";
+?"   ③ " + note3;
+?"   ④ y min  = " + num2str(y_sio2_bot*1e6,"%.3f") + " - 5 = " + num2str(reg_ymin*1e6,"%.3f") + " um";
+?"   ⑤ 光栅完整 = " + num2str(region_include_grating,"%.0f") + "  (x max = " + num2str(reg_xmax*1e6,"%.3f") + " um)";
+?"------------------------------------------------------------------";
+?"   区域: x = " + num2str(reg_xcenter*1e6,"%.3f") + " ± " + num2str(0.5*reg_xspan*1e6,"%.3f") + "  (span " + num2str(reg_xspan*1e6,"%.2f") + " um)";
+?"         y = " + num2str(reg_ycenter*1e6,"%.3f") + " ± " + num2str(0.5*reg_yspan*1e6,"%.3f") + "  (span " + num2str(reg_yspan*1e6,"%.2f") + " um)";
+?"         面积 = " + num2str(reg_xspan*reg_yspan*1e12,"%.1f") + " um^2";
+
+# =====================================================================
+# 7. 仿真参数
+# =====================================================================
+
+# ---------------------------------------------------------------------
+# 8. 先存一次（让 movie 的 .m1v 用正确的文件名）
+# ---------------------------------------------------------------------
+switchtolayout;
+if (do_save == 1) { save(out_file); }
+
+# ---------------------------------------------------------------------
+# 9. FDTD 设置
+# ---------------------------------------------------------------------
+setnamed("::model::FDTD", "express mode", 0);          # 2D 必须 CPU
+setnamed("::model::FDTD", "simulation time", sim_time);
+
+setnamed("::model::FDTD", "global source set wavelength", 1);
+setnamed("::model::FDTD", "global source wavelength start", lambda_sim);
+setnamed("::model::FDTD", "global source wavelength stop",  lambda_sim);
+
+# 端口源没有"上升时间"参数，关掉起止平滑 = 一上来就满功率
+setnamed("::model::FDTD", "global source eliminate discontinuities", 0);
+
+# 源振幅（只影响场的绝对值，不影响归一化后的 T）
+select("::model::FDTD::ports::port 1");
+set("amplitude", src_amp);
+
+# 端口组
+setnamed("::model::FDTD::ports", "source port", "port 1");
+setnamed("::model::FDTD::ports", "source mode", "mode 1");
+setnamed("::model::FDTD::ports", "monitor frequency points", 300);
+setnamed("::model::FDTD::ports", "calculate group delay", 0);
+
+# ---------------------------------------------------------------------
+# 9.5 MoTe2 薄层网格覆盖（关键！）
+#     3 nm 的 MoTe2 在默认网格下不被分辨，Lumerical 会把它"涂抹"成
+#     一层等效的高折射率薄层，导致端口的模式求解器解出伪模
+#     （neff = 2.20，而物理上必须 < 1.608）。
+#     网格收敛实测（|T| 为总通量，T_net 为导模）：
+#       dy        neff       |T|        T_net      用时
+#       10 nm     1.5240 ❌  21.36 %   0.227 %    30 s   <- neff 跌破 SiO2(1.5316)，失效
+#     => 5 nm 是能用的最粗网格；2 nm 与 5 nm 的 |T| 差 0.007 %，已收敛。
+#        T_net 在 2~5 nm 之间散布约 6 %，取 0.20 % ± 0.01 更稳妥。
+# ---------------------------------------------------------------------
+addmesh;
+set("name", "mesh_mote2");
+set("x", 0);
+set("x span", sub_xspan);
+set("y", 0);
+set("y span", 20e-9);
+set("z", 0);
+set("z span", sub_zspan);
+set("override x mesh", 0);
+set("override y mesh", 1);
+set("dy", 5e-9);
+set("override z mesh", 0);
+
+# ---------------------------------------------------------------------
+# 10. movie 监视器
+# ---------------------------------------------------------------------
+# 先删掉已有的 movie，重复运行不会堆积
+addmovie;
+set("name", "movie");
+set("simulation type", "All");
+set("monitor type", "2D Z-normal");
+set("x", 4.5e-6);         # movie 横向范围：覆盖整个 30 µm 光栅区
+set("x span", 28e-6);
+set("y", 0.22e-6);
+set("y span", 9e-6);
+set("z", 0);
+set("use relative coordinates", 1);
+set("horizontal resolution", 320);
+set("vertical resolution", 240);
+set("lock aspect ratio", 0);
+set("scale", 0.1);
+set("field component", "Electric field intensity");
+set("TM field component", "Electric field intensity");
+set("TE field component", "Electric field intensity");
+set("draw structure outline", 1);
+set("min sampling per cycle", 10);
+set("frame rate", 30);
+set("record data in pml", 1);
+set("enabled", movie_on);
+
+# ---------------------------------------------------------------------
+# 11. 端口模式 + 运行
+#     只统计导模：T_net 由端口模式展开得到，辐射光/衬底漏光不计入
+# ---------------------------------------------------------------------
+select("::model::FDTD::ports::port 1");
+updateportmodes;
+select("::model::FDTD::ports::port 2");
+updateportmodes;
+
+?"==================================================================";
+?" 单点仿真（判据：T_net = 导模净功率）";
+?"   波长      = " + num2str(lambda_sim*1e9,"%.1f") + " nm";
+?"   光纤倾角  = " + num2str(theta,"%.4f") + " deg";
+?"   光栅周期  = " + num2str(pitch_in*1e9,"%.1f") + " nm   占空比 = " + num2str(duty_in,"%.2f");
+?"   光栅长度  = " + num2str(tgt_len_in*1e6,"%.1f") + " um";
+?"   网格/时长 = mesh accuracy " + num2str(mesh_acc,"%.0f") + " / " + num2str(sim_time*1e15,"%.0f") + " fs";
+?"==================================================================";
+run;
+
+# ---------------------------------------------------------------------
+# 12. 提取 T_net
+# ---------------------------------------------------------------------
+e_p2 = getresult("::model::FDTD::ports::port 2", "expansion for port monitor");
+T_net_i = max(abs(e_p2.T_net));
+
+# 端口模式的有效折射率（校验是否选中了 AZ1500 波导模：
+#   应为 1.53 < neff < 1.61；若远大于 1.61 说明选到了 MoTe2 表面模）
+n_p2 = getresult("::model::FDTD::ports::port 2", "neff");
+neff_i = max(abs(n_p2.neff));
+
+?"";
+?"==================================================================";
+?" 计算结果（lambda = " + num2str(lambda_sim*1e9,"%.1f") + " nm）";
+?"------------------------------------------------------------------";
+?"   导模净功率 T_net = " + num2str(T_net_i*100,"%.4f") + " %   (" + num2str(10*log10(T_net_i),"%.2f") + " dB)";
+?"   端口 2 模式 neff = " + num2str(neff_i,"%.4f") + "   （AZ1500 波导模应落在 1.53 ~ 1.61）";
+?"==================================================================";
+
+# ---------------------------------------------------------------------
+# 13. 保存
+# ---------------------------------------------------------------------
+if (do_save == 1) { save(out_file); }
+?" 已保存: " + out_file;
